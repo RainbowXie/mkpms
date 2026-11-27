@@ -12,6 +12,8 @@ mkpms / SeamlessHook 项目的技术文档索引。
 | [stealth-trampolines.md](stealth-trampolines.md) | Frida Gum 无痕跳板对接（`gum_set_stealth_alloc`）：设计 / 状态 | #4 |
 | [art-hiding.md](art-hiding.md) | ART 层特征隐蔽：检测面 / 设计 / 与 #4 结合点分析 | #6 |
 | [coexistence.md](coexistence.md) | wxshadow × ghostmem 协同：组合用法 / 接口隔离 / 卸载顺序 | #5+#1 |
+| [wxshadow-crash-analysis.md](wxshadow-crash-analysis.md) | wxshadow 4.19 崩溃根因分析（explore）与修复归档状态 | #5 |
+| [kernel-419-compat-audit.md](kernel-419-compat-audit.md) | 全模块 4.19 兼容性逐符号审计：wxshadow/ghostmem/anti-detect ✅，hide-maps static 盲区 ⚠️ | 全部内核模块 |
 
 ## 方案状态（9 项）
 
