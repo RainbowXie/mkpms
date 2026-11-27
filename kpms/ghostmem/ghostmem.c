@@ -18,6 +18,7 @@
 struct list_head ghostmem_block_list = LIST_HEAD_INIT(ghostmem_block_list);
 DEFINE_SPINLOCK(ghostmem_lock);
 atomic_t gh_in_flight = ATOMIC_INIT(0);
+atomic_t gh_unloading = ATOMIC_INIT(0);
 
 /* ========== Kernel function pointers ========== */
 
@@ -520,19 +521,44 @@ static long ghostmem_init(const char *args, const char *event, void *__user rese
     return 0;
 }
 
+/*
+ * ghostmem_wait_drain — 等待在飞 prctl/exit_mmap handler 返回。
+ * kp_free_exec 释放模块文本前必须让 handler 全部落地，否则 RCU/慢读者
+ * 拿着已摘除 hook 继续执行模块代码 → NULL-pc 崩溃（wxshadow 4.19 实证）。
+ */
+static void ghostmem_wait_drain(void)
+{
+    int iters = 0;
+    while (atomic_read(&gh_in_flight) > 0) {
+        cpu_relax();
+        if (++iters > 10000000) {
+            pr_warn("ghostmem: drain timeout (in_flight=%d)\n",
+                    atomic_read(&gh_in_flight));
+            break;
+        }
+    }
+}
+
 static long ghostmem_exit(void *__user reserved)
 {
+    /* 最先关闭 handler 窗口：此后新进入的 prctl/exit_mmap 直接短路 */
+    atomic_set(&gh_unloading, 1);
+
     pr_info("ghostmem: unloading...\n");
 
     /* Phase 1: 先摘 prctl，阻止新操作 */
     unhook_syscalln(__NR_prctl, prctl_before_gh, NULL);
 
-    /* Phase 2: 释放全部遗留块（exit_mmap hook 仍在线，处理并发退出） */
+    /* Phase 2: 释放在飞 handler 全部落地（可能仍持有块链表锁/mmap_lock） */
+    ghostmem_wait_drain();
+
+    /* Phase 3: 释放全部遗留块（exit_mmap hook 仍在线，处理并发退出） */
     ghostmem_free_blocks_for_mm(NULL, "module unload");
 
-    /* Phase 3: 最后摘 exit_mmap */
+    /* Phase 4: 最后摘 exit_mmap 并二次 drain（摘除不保证在飞者返回） */
     if (kfunc_exit_mmap)
         hook_unwrap(kfunc_exit_mmap, exit_mmap_before_gh, NULL);
+    ghostmem_wait_drain();
 
     pr_info("ghostmem: module unloaded\n");
     return 0;

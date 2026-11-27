@@ -93,8 +93,24 @@ struct ghostmem_block {
 extern struct list_head ghostmem_block_list;
 extern spinlock_t ghostmem_lock;
 extern atomic_t gh_in_flight;      /* in-flight prctl/exit handler counter */
+extern atomic_t gh_unloading;      /* 1 = module exit began, handlers no-op */
 
-#define GH_HANDLER_ENTER() atomic_inc(&gh_in_flight)
+/*
+ * wxshadow 同款语义：gh_unloading 先于所有摘除置位——在飞 handler 进入
+ * 后首检它直接短路（不再触达块链表/目标 mm），退出路径随之不再依赖
+ * 摘除时机；gh_in_flight 供 exit drain 等待在飞 handler 返回后才允许
+ * 模块文本被 kp_free_exec，堵 RCU 窗口的 NULL-pc 崩溃类问题。
+ */
+#define GH_HANDLER_ENTER() do { \
+    if (atomic_read(&gh_unloading)) \
+        return; \
+    atomic_inc(&gh_in_flight); \
+    if (atomic_read(&gh_unloading)) { \
+        atomic_dec(&gh_in_flight); \
+        return; \
+    } \
+} while (0)
+
 #define GH_HANDLER_EXIT()  atomic_dec(&gh_in_flight)
 
 /* ========== Helpers ========== */
