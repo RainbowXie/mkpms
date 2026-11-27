@@ -3,3 +3,4 @@ build/
 cmake-build-debug/
 tools/kpatch/kpatch
 build-test/
+build-kpm/
