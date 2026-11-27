@@ -163,7 +163,7 @@ extern int wx_break_layout_419;
 extern spinlock_t *kptr_debug_hook_lock;
 extern spinlock_t *kptr_break_hook_lock;
 extern spinlock_t *kptr_step_hook_lock;
-extern int wx_hooks_quiesced;
+extern atomic_t wx_hooks_quiesced_atomic;
 int wx_quiesce_hooks(void);
 
 /* Locking - NOT USED (lockless operation) */

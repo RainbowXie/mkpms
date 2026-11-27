@@ -172,8 +172,8 @@ struct wx_break_hook {
  * layouts are NOT interchangeable — the kernel copies our node pointer
  * into its own list, but reads fn/esr fields by offset, so the correct
  * layout must be selected by which register symbol resolved.
- * mask == 0 makes the kernel's (esr & mask) == esr_val check always pass;
- * the handler filters by imm itself (same trick as the 5.10+ layout).
+ * esr_val/esr_mask must cover the imm field precisely: call_break_hook
+ * picks the LAST matching entry, so mask=0 would shadow other hooks.
  */
 struct wx_break_hook_419 {
     struct list_head node;

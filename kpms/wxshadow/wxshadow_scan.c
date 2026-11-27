@@ -319,24 +319,20 @@ int resolve_symbols(void)
      * index 1 (4.19 names) implies wx_break_hook_419.
      */
     {
-        int _break_idx = -1, _step_idx = -1;
+        int _break_idx = -1;
 
         RESOLVE_CHAIN_IDX(kfunc_register_user_break_hook, _break_idx,
                           "register_user_break_hook", "register_break_hook");
-        RESOLVE_CHAIN_IDX(kfunc_register_user_step_hook, _step_idx,
-                          "register_user_step_hook", "register_step_hook");
+        RESOLVE_CHAIN(kfunc_register_user_step_hook,
+                      "register_user_step_hook", "register_step_hook");
 
-        /* Layout selection: whichever family resolved wins; a mixed hit
-         * (one old name + one new name) means the kernel renamed only
-         * half — refuse rather than guess the break hook's layout. */
-        if (_break_idx >= 0 && _step_idx >= 0 && _break_idx != _step_idx) {
-            pr_err("wxshadow: break/step register symbols from different\n"
-                   "wxshadow: name families (%d vs %d), cannot determine\n"
-                   "wxshadow: struct break_hook layout — refusing\n",
-                   _break_idx, _step_idx);
-            return -1;
-        }
-        wx_break_layout_419 = (_break_idx == 1 || _step_idx == 1);
+        /* Layout derives from the break register symbol's OWN chain
+         * position only — the kernel reads break_hook fields by the layout
+         * the registered symbol was compiled for, independent of what the
+         * step chain resolved. Chain position 0 is the modern layout;
+         * position 1 the 4.19 layout. Half-renamed kernels (break renamed,
+         * step not) are handled correctly by this, never refused. */
+        wx_break_layout_419 = (_break_idx == 1);
 
         RESOLVE_CHAIN(kfunc_unregister_user_break_hook,
                       "unregister_user_break_hook", "unregister_break_hook");

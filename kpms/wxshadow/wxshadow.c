@@ -87,7 +87,6 @@ spinlock_t *kptr_step_hook_lock;   /* 4.19 step list lock */
 void (*kfunc_unregister_user_break_hook)(void *hook);
 void (*kfunc_unregister_user_step_hook)(void *hook);
 int wx_break_layout_419;           /* 1 = 4.19 break_hook layout resolved */
-int wx_hooks_quiesced;             /* 1 = hooks removed via kernel unregister */
 
 /* Locking - NOT USED (lockless operation) */
 
@@ -1349,20 +1348,66 @@ static int wxshadow_step_hook_fn(struct pt_regs *regs, unsigned int esr)
 /* ========== Unload helpers ========== */
 
 /*
- * wx_unregister_brk_step_hooks - remove break/step hooks from kernel's
- * debug hook lists under debug_hook_lock.  Safe to call from both the
- * init failure path and wxshadow_exit().
- * NOTE: caller must NOT call synchronize_rcu() — KP holds rcu_read_lock
- * while invoking module exit, which would deadlock.
+ * wx_unregister_brk_step_hooks(may_wait_rcu) — remove break/step hooks.
+ *
+ * may_wait_rcu = true  (init-failure path: KP's load_module error path does
+ *                        NOT hold rcu_read_lock) — prefer the kernel's own
+ *                        unregister pair, whose synchronize_rcu waits out
+ *                        RCU readers before our text is freed. Falls back
+ *                        to manual unlink when unregister symbols resolved
+ *                        to nothing.
+ * may_wait_rcu = false (wxshadow_exit: KP unload_module holds rcu_read_lock
+ *                        across the call) — manual list_del_rcu under the
+ *                        kernel's hook lock only; synchronize_rcu would
+ *                        deadlock here.
  */
-static void wx_unregister_brk_step_hooks(void)
+static void wx_unregister_brk_step_hooks(int may_wait_rcu)
 {
     struct list_head *brk_node = wx_break_layout_419
         ? &wxshadow_break_hook_419.node
         : &wxshadow_break_hook.node;
 
-    if (wx_hooks_quiesced)
-        return;  /* kernel unregister already removed them */
+    /*
+     * Quiesce already removed the nodes (state 2) or is mid-removal
+     * (state 1). Skipping in-progress is itself racy — the unregister's
+     * synchronize_rcu may not finish before our text is freed — but
+     * double list_del_rcu on the same node faults deterministically,
+     * so skipping is the lesser evil; warn loudly either way.
+     */
+    {
+        int qstate = atomic_read(&wx_hooks_quiesced_atomic);
+        if (qstate == 2)
+            return;
+        if (qstate == 1) {
+            pr_err("wxshadow: exit racing in-flight quiesce — hooks left to\n"
+                   "wxshadow: kernel unregister; unload outcome uncertain\n");
+            return;
+        }
+    }
+
+    /*
+     * Atomic claim alongside the prctl(QUIESCE) path so neither side can
+     * double-remove. In the init-failure path this also races the (not
+     * yet callable) client prctl harmlessly.
+     */
+    if (atomic_cmpxchg(&wx_hooks_quiesced_atomic, 0, 1) != 0)
+        return;
+
+    if (may_wait_rcu && kfunc_unregister_user_step_hook &&
+        kfunc_unregister_user_break_hook) {
+        pr_info("wxshadow: removing hooks via kernel unregister (init-fail path)\n");
+        kfunc_unregister_user_step_hook(&wxshadow_step_hook);
+        kfunc_unregister_user_break_hook(brk_node == &wxshadow_break_hook_419.node
+                                         ? (void *)&wxshadow_break_hook_419
+                                         : (void *)&wxshadow_break_hook);
+        smp_mb();
+        atomic_set(&wx_hooks_quiesced_atomic, 2);
+        return;
+    }
+
+    pr_err("wxshadow: UNLOADING WITHOUT PRIOR QUIESCE — manual\n"
+           "wxshadow: list_del_rcu leaves residual RCU window.\n"
+           "wxshadow: use wxshadow_client -q before unload.\n");
 
     /* Lock whichever lock(s) this kernel actually has: 5.10+ uses one
      * shared debug_hook_lock; 4.19 uses separate per-list locks. */
@@ -1390,6 +1435,7 @@ static void wx_unregister_brk_step_hooks(void)
     }
     INIT_LIST_HEAD(&wxshadow_step_hook.node);
     INIT_LIST_HEAD(brk_node);
+    atomic_set(&wx_hooks_quiesced_atomic, 2);
 }
 
 /*
@@ -1402,10 +1448,12 @@ static void wx_unregister_brk_step_hooks(void)
  * the call — which is why this is exposed as a userspace prctl that the
  * client should invoke BEFORE unloading the module.
  */
+/* quiesce states: 0 none / 1 in-progress / 2 done (atomic_cmpxchg claimed) */
+atomic_t wx_hooks_quiesced_atomic = ATOMIC_INIT(0);
+
 int wx_quiesce_hooks(void)
 {
-    if (wx_hooks_quiesced)
-        return 0;
+    int state;
 
     if (hook_method != WX_HOOK_METHOD_REGISTER)
         return -22;  /* direct hook method: nothing registered */
@@ -1415,13 +1463,25 @@ int wx_quiesce_hooks(void)
         return -38;  /* ENOSYS */
     }
 
+    /*
+     * Atomic claim: concurrent prctl(QUIESCE) callers or a racing module
+     * exit must not double list_del_rcu the same node — the second walk
+     * through LIST_POISON2 would fault. Only the 0→1 winner unregisters.
+     */
+    state = atomic_cmpxchg(&wx_hooks_quiesced_atomic, 0, 1);
+    if (state == 2)
+        return 0;      /* already quiesced: idempotent */
+    if (state == 1)
+        return -16;    /* EBUSY: another quiesce in flight */
+
     kfunc_unregister_user_step_hook(&wxshadow_step_hook);
     if (wx_break_layout_419)
         kfunc_unregister_user_break_hook(&wxshadow_break_hook_419);
     else
         kfunc_unregister_user_break_hook(&wxshadow_break_hook);
 
-    wx_hooks_quiesced = 1;
+    smp_mb();
+    atomic_set(&wx_hooks_quiesced_atomic, 2);
     pr_info("wxshadow: hooks quiesced via kernel unregister\n");
     return 0;
 }
@@ -1487,7 +1547,8 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
         INIT_LIST_HEAD(&wxshadow_step_hook.node);
 
         if (wx_break_layout_419) {
-            pr_info("wxshadow: registering 4.19 break hook (mask=0, always-match)\n");
+            pr_info("wxshadow: registering 4.19 break hook (esr imm-match 0x%x)\n",
+                    WXSHADOW_BRK_IMM);
             kfunc_register_user_break_hook(&wxshadow_break_hook_419);
         } else {
             pr_info("wxshadow: registering break hook (imm=0x%x)...\n",
@@ -1537,7 +1598,7 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
             hook_unwrap(kfunc_single_step_handler, single_step_handler_before, NULL);
             hook_unwrap(kfunc_brk_handler, brk_handler_before, NULL);
         } else if (hook_method == WX_HOOK_METHOD_REGISTER) {
-            wx_unregister_brk_step_hooks();
+            wx_unregister_brk_step_hooks(1);
         }
         hook_method = WX_HOOK_METHOD_NONE;
         return -1;
@@ -1568,7 +1629,7 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
             hook_unwrap(kfunc_single_step_handler, single_step_handler_before, NULL);
             hook_unwrap(kfunc_brk_handler, brk_handler_before, NULL);
         } else if (hook_method == WX_HOOK_METHOD_REGISTER) {
-            wx_unregister_brk_step_hooks();
+            wx_unregister_brk_step_hooks(1);
         }
         hook_method = WX_HOOK_METHOD_NONE;
         return -1;
@@ -1755,7 +1816,7 @@ static long wxshadow_exit(void *__user reserved)
          * would deadlock.
          */
         pr_info("wxshadow: unregistering hooks (manual, phase 3)...\n");
-        wx_unregister_brk_step_hooks();
+        wx_unregister_brk_step_hooks(0);
         wait_for_handlers_drain("phase3-register");
         pr_info("wxshadow: unregistered break/step hooks (register API, phase 3)\n");
     }
