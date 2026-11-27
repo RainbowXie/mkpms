@@ -1464,8 +1464,8 @@ int wx_quiesce_hooks(void)
 {
     int state;
 
-    if (hook_method != WX_HOOK_METHOD_REGISTER)
-        return -22;  /* direct hook method: nothing registered */
+    if (hook_method != WX_HOOK_METHOD_REGISTER || !wx_hooks_registered)
+        return -22;  /* nothing registered: direct method or init-failed */
 
     if (!kfunc_unregister_user_step_hook || !kfunc_unregister_user_break_hook) {
         pr_err("wxshadow: kernel unregister symbols missing\n");

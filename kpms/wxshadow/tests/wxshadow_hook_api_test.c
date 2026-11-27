@@ -68,6 +68,7 @@ static void (*kfunc_unregister_user_step_hook)(void *hook);
 static int wx_break_layout_419;
 static atomic_t wx_hooks_quiesced_atomic = ATOMIC_INIT(0);
 
+static int wx_hooks_registered;
 enum { HOOK_NONE, HOOK_DIRECT, HOOK_REGISTER };
 static int hook_method = HOOK_REGISTER;
 
@@ -105,7 +106,7 @@ static int wx_quiesce_hooks(void)
 {
     int state;
 
-    if (hook_method != HOOK_REGISTER)
+    if (hook_method != HOOK_REGISTER || !wx_hooks_registered)
         return -22;
 
     if (!kfunc_unregister_user_step_hook || !kfunc_unregister_user_break_hook)
@@ -275,7 +276,7 @@ int main(void)
     resolve_register_api();
 
     unreg_break_calls = unreg_step_calls = 0;
-    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_REGISTER;
+    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_REGISTER; wx_hooks_registered = 1;
     CHECK(wx_quiesce_hooks() == 0, "quiesce: kernel unregister called");
     CHECK(unreg_break_calls == 1 && unreg_step_calls == 1,
           "quiesce: both unregisters invoked exactly once");
@@ -292,11 +293,11 @@ int main(void)
     sym_add("register_user_break_hook", (void *)0x2001);
     sym_add("register_user_step_hook", (void *)0x2002);
     resolve_register_api();
-    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_REGISTER;
+    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_REGISTER; wx_hooks_registered = 1;
     CHECK(wx_quiesce_hooks() == -38, "quiesce: missing unregister -> ENOSYS");
 
     /* direct hook 方法 → EINVAL */
-    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_DIRECT;
+    atomic_set(&wx_hooks_quiesced_atomic, 0); hook_method = HOOK_DIRECT; wx_hooks_registered = 0;
     CHECK(wx_quiesce_hooks() == -22, "quiesce: direct method -> EINVAL");
 
     /* ---- exit/init-failure 侧 quiesce 状态分发 ---- */
