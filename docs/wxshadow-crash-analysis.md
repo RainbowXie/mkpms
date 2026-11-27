@@ -1,6 +1,6 @@
 # wxshadow 4.19 根因分析（explore，已用真机内核源核实）
 
-> **状态：已修复**。按 openspec change `wxshadow-419-compat` 实现：符号 fallback 链（`RESOLVE_CHAIN`）+ 双 break_hook 布局（`wx_break_layout_419`）+ `PR_WXSHADOW_QUIESCE` 预卸载摘除。host 验证：`kpms/wxshadow/tests/wxshadow_hook_api_test.c`（22 断言）。
+> **状态：已修复**。按 openspec change `wxshadow-419-compat` 实现：符号 fallback 链（`RESOLVE_CHAIN`）+ 双 break_hook 布局（`wx_break_layout_419`）+ `PR_WXSHADOW_QUIESCE` 预卸载摘除。host 验证：`kpms/wxshadow/tests/wxshadow_hook_api_test.c`（36 断言）。已归档 `openspec/changes/archive/2026-11-27-wxshadow-419-compat`（双 reviewer round-2 均 PASS）。
 
 内核源：`/media/ethan/ethan_drive/rom/PHJ110/android_kernel_oppo_mt6833-oppo-mt6833_t_13.0_a58_5g`
 版本：4.19.191（MT6833 / PHJ110, Android 13 平台但内核 4.19）。defconfig `k6833v1_64_k419_defconfig`：`KALLSYMS_ALL=y`、`KPROBES=y`。
