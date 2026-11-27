@@ -87,6 +87,7 @@ spinlock_t *kptr_step_hook_lock;   /* 4.19 step list lock */
 void (*kfunc_unregister_user_break_hook)(void *hook);
 void (*kfunc_unregister_user_step_hook)(void *hook);
 int wx_break_layout_419;           /* 1 = 4.19 break_hook layout resolved */
+static int wx_hooks_registered;    /* 1 = nodes actually in kernel hook lists */
 
 /* Locking - NOT USED (lockless operation) */
 
@@ -1393,7 +1394,15 @@ static void wx_unregister_brk_step_hooks(int may_wait_rcu)
     if (atomic_cmpxchg(&wx_hooks_quiesced_atomic, 0, 1) != 0)
         return;
 
-    if (may_wait_rcu && kfunc_unregister_user_step_hook &&
+    /*
+     * Kernel unregister does list_del_rcu on whatever node it is given;
+     * calling it on a node that was never added poisons the kernel hook
+     * list. Gate on the registered flag (partial registration is
+     * impossible from our init sequence — both register calls are
+     * unconditional once the method is chosen).
+     */
+    if (may_wait_rcu && wx_hooks_registered &&
+        kfunc_unregister_user_step_hook &&
         kfunc_unregister_user_break_hook) {
         pr_info("wxshadow: removing hooks via kernel unregister (init-fail path)\n");
         kfunc_unregister_user_step_hook(&wxshadow_step_hook);
@@ -1561,6 +1570,7 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
         kfunc_register_user_step_hook(&wxshadow_step_hook);
         pr_info("wxshadow: registered step hook\n");
 
+        wx_hooks_registered = 1;
         hook_method = WX_HOOK_METHOD_REGISTER;
     } else if (kfunc_brk_handler && kfunc_single_step_handler) {
         /* Method 2: Direct hook (fallback) */

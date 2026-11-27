@@ -23,7 +23,7 @@ mkpms / SeamlessHook 项目的技术文档索引。
 
 ```bash
 # 跨仓库一键全测试（mkpms ctest + 内核语法 + rustFrida host 侧）
-./scripts/run_all_tests.sh /mnt/data/Work/Projects/KernelPatch
+./scripts/run_all_tests.sh ../KernelPatch
 
 # 仅 mkpms（host 模式：KPM 模块自动跳过，host 测试/客户端照常）
 cmake -S . -B build -DKP_DIR=$PWD

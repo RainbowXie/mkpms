@@ -12,7 +12,11 @@
 
 set -u
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-KP_ROOT="${1:-$REPO_DIR/kernel}"
+# 优先 SeamlessHook/KernelPatch（仓库树），fallback 本地 submodule
+KP_ROOT="${1:-$REPO_DIR/../KernelPatch}"
+if [ ! -f "$KP_ROOT/kernel/include/kpmodule.h" ] && [ ! -f "$KP_ROOT/include/kpmodule.h" ] && [ -f "$REPO_DIR/kernel/include/kpmodule.h" ]; then
+    KP_ROOT="$REPO_DIR/kernel"
+fi
 
 # KernelPatch 框架头目录（源码树或 submodule 检出）
 # 兼容两种布局：KP_ROOT/include（submodule 顶层）或 KP_ROOT/kernel/include（源码树）
@@ -22,7 +26,7 @@ if [ -f "$KP_ROOT/kernel/include/kpmodule.h" ]; then
 elif [ ! -f "$KP_ROOT/include/kpmodule.h" ]; then
     echo "ERROR: KernelPatch headers not found at $KP_ROOT"
     echo "  → 初始化 submodule: git submodule update --init .kp"
-    echo "  → 或指定本地源码: $0 /mnt/data/Work/Projects/KernelPatch"
+    echo "  → 或指定本地源码: $0 ../KernelPatch"
     exit 2
 fi
 
