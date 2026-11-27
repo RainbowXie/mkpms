@@ -62,6 +62,26 @@ kpatch module load /data/local/tmp/ghostmem.kpm base=0x200000000 limit=0x6000000
 - **模块卸载**：先摘 `prctl` 钩子阻止新操作，释放全部遗留块，最后摘 `exit_mmap`；
 - **空表回收**：解除映射后逐 2MB 组检查 PTE/PMD/PUD 表页是否全空，全空才释放并上溯清槽位——多块共享表页时不会误释放。
 
+## 内核版本兼容性（4.19 已核实）
+
+针对 4.19.191（MT6833/PHJ110，`/media/ethan/ethan_drive/rom/PHJ110/android_kernel_oppo_mt6833-oppo-mt6833_t_13.0_a58_5g`）逐符号核实：
+
+| ghostmem 符号 | 4.19 状态 | 后备链 |
+|---|---|---|
+| `__get_free_pages` | 存在（`mm/page_alloc.c:4768`） | 直接使用 |
+| `free_pages`/`__free_pages` | 存在 | — |
+| `kzalloc` | **slab.h inline**（无符号） | 后备链已命中 `__kmalloc`（`mm/slab.c:3735`/`slub.c:3926`）→ 逻辑兼容 |
+| `kmalloc_trace` | 不存在（5.15+ 引入） | 后备链中 `__kmalloc` 先命中，此名仅为更后兜底 |
+| `copy_from_kernel_nofault` | **不存在**（`mm/maccess.c` 仅有 `probe_kernel_read`） | 后备链命中 `probe_kernel_read`（`maccess.c:50`）→ 兼容 |
+| `probe_kernel_read` | 存在且 `EXPORT_SYMBOL_GPL` | 命中 |
+| `__rcu_read_lock` | 存在（`kernel/rcu/tree_plugin.h:403`） | 命中 |
+| `find_task_by_vpid` | 存在（`kernel/pid.c:354`） | — |
+| `get_task_mm`/`mmput` | 存在（`kernel/fork.c:1205/:1098`） | — |
+| `find_vma` | 存在（`mm/mmap.c:2307`），2 参签名不变 | — |
+| `exit_mmap` | 存在（`mm/mmap.c:3161`） | — |
+
+**结论**：ghostmem 在 4.19 可运行——所有后备链都有命中项，无需新增符号。与 wxshadow-419-compat 共同注意：`exit_mmap`/`mmput`/`find_vma` 虽存在但 hook 语义（`hook_wrap1` 等）属 KP 框架层，与 wxshadow 的 register-API 无耦合。
+
 ## 已知限制
 
 - **VMA-less 的固有风险**：地址没有 VMA，若进程后续恰好 mmap 到该区间，内核可能覆盖我们的 PTE（幽灵页"显形"）。扫描起点 4GB 远低于 Android 典型 mmap_base，实际冲突概率低；
