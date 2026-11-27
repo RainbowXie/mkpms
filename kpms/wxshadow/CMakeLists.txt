@@ -108,3 +108,7 @@ add_test(NAME wxshadow_find_bp_test COMMAND wxshadow_find_bp_test)
 # wxshadow 脏位图范围置位
 add_executable(wxshadow_bitmap_test tests/wxshadow_bitmap_test.c)
 add_test(NAME wxshadow_bitmap_test COMMAND wxshadow_bitmap_test)
+
+# wx_unloading handler 短路（卸载竞态修复）
+add_executable(wxshadow_unloading_test tests/wxshadow_unloading_test.c)
+add_test(NAME wxshadow_unloading_test COMMAND wxshadow_unloading_test)

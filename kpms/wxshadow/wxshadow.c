@@ -144,6 +144,7 @@ DEFINE_SPINLOCK(global_lock);
  * ensure no module code is executing before we return from exit().
  */
 atomic_t wx_in_flight = ATOMIC_INIT(0);
+atomic_t wx_unloading = ATOMIC_INIT(0);
 
 /* ========== BRK/Step hook structures ========== */
 
@@ -1306,6 +1307,9 @@ int wxshadow_handle_write_fault(void *mm, unsigned long addr)
  */
 static int wxshadow_brk_hook_fn(struct pt_regs *regs, unsigned int esr)
 {
+    /* 卸载中：节点可能已摘，不触达阴影页状态，返回 0 让内核走原路径 */
+    if (atomic_read(&wx_unloading))
+        return 0;
     return wxshadow_brk_handler(regs, esr);
 }
 
@@ -1315,6 +1319,8 @@ static int wxshadow_brk_hook_fn(struct pt_regs *regs, unsigned int esr)
  */
 static int wxshadow_step_hook_fn(struct pt_regs *regs, unsigned int esr)
 {
+    if (atomic_read(&wx_unloading))
+        return 0;
     return wxshadow_step_handler(regs, esr);
 }
 
@@ -1593,6 +1599,13 @@ static void wait_for_handlers_drain(const char *phase)
 static long wxshadow_exit(void *__user reserved)
 {
     int page_count = 0;
+
+    /*
+     * 最先关闭 handler 窗口：此后 BRK/STEP/fork/prctl 全走原路径，
+     * 即使 RCU 读者仍持有已摘节点或慢 handler 晚到，也不再触达
+     * 阴影页状态——在飞操作全部安全退化为 no-op（不依赖 in_flight 覆盖）。
+     */
+    atomic_set(&wx_unloading, 1);
 
     pr_info("wxshadow: unloading...\n");
 

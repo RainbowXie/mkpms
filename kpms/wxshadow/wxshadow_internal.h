@@ -216,6 +216,13 @@ extern spinlock_t global_lock;
  * kp_free_exec(mod->start) immediately after exit() returns.
  */
 extern atomic_t wx_in_flight;
+/*
+ * wx_unloading - 卸载终局标志。exit/init-failure 路径最先置位，
+ * 四个 BRK/STEP handler 入口最先检查——比 wx_in_flight 更早关窗：
+ * 已摘 RCU 节点后仍被 RCU 读者调用的 handler 直接返回原指令，
+ * 不触达可能已释放的页表/阴影页状态（pstore 实证卸载竞态根因）。
+ */
+extern atomic_t wx_unloading;
 
 #define WX_HANDLER_ENTER() atomic_inc(&wx_in_flight)
 #define WX_HANDLER_EXIT()  atomic_dec(&wx_in_flight)
