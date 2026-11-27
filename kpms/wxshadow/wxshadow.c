@@ -1391,8 +1391,16 @@ static void wx_unregister_brk_step_hooks(int may_wait_rcu)
      * double-remove. In the init-failure path this also races the (not
      * yet callable) client prctl harmlessly.
      */
-    if (atomic_cmpxchg(&wx_hooks_quiesced_atomic, 0, 1) != 0)
+    if (atomic_cmpxchg(&wx_hooks_quiesced_atomic, 0, 1) != 0) {
+        /*
+         * Quiesce claimed 0→1 between our qstate read and our claim:
+         * another remover owns the nodes now — warn loudly per contract.
+         */
+        if (atomic_read(&wx_hooks_quiesced_atomic) == 1)
+            pr_err("wxshadow: exit racing in-flight quiesce — hooks left to\n"
+                   "wxshadow: kernel unregister; unload outcome uncertain\n");
         return;
+    }
 
     /*
      * Kernel unregister does list_del_rcu on whatever node it is given;
