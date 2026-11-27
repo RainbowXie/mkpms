@@ -1,5 +1,7 @@
 # wxshadow 4.19 根因分析（explore，已用真机内核源核实）
 
+> **状态：已修复**。按 openspec change `wxshadow-419-compat` 实现：符号 fallback 链（`RESOLVE_CHAIN`）+ 双 break_hook 布局（`wx_break_layout_419`）+ `PR_WXSHADOW_QUIESCE` 预卸载摘除。host 验证：`kpms/wxshadow/tests/wxshadow_hook_api_test.c`（22 断言）。
+
 内核源：`/media/ethan/ethan_drive/rom/PHJ110/android_kernel_oppo_mt6833-oppo-mt6833_t_13.0_a58_5g`
 版本：4.19.191（MT6833 / PHJ110, Android 13 平台但内核 4.19）。defconfig `k6833v1_64_k419_defconfig`：`KALLSYMS_ALL=y`、`KPROBES=y`。
 
@@ -10,6 +12,7 @@
 | `register_user_break_hook` | `register_break_hook`（debug-monitors.c:284） | **名字错**——`user_` 前缀是 5.10+ 改名（`register_user_break_hook`），4.19 无此前缀 |
 | `register_user_step_hook` | `register_step_hook`（:174） | 同上 |
 | `debug_hook_lock` | **不存在**——4.19 用 `step_hook_lock`/`break_hook_lock` 两个独立自旋锁（:172/:282） | 名字错 |
+| `struct break_hook` | `{node, esr_val(u32), esr_mask(u32), fn}`——**fn 位置与 5.10+ 不同**（5.10+ 是 `{node, fn, imm(u16), mask(u16)}`） | 布局不同构，需双结构体 |
 | `brk_handler` / `single_step_handler` | 存在但 **static**（:314/:234） | KP `kallsyms_on_each_symbol` 在 4.19 上查不到 static（或需 compat 路径）→ 返回 0 |
 | `hook_debug_fault_code` | 存在（debug-monitors.c，fault 注册表） | **未被 wxshadow 尝试** |
 | `call_break_hook` / `call_step_hook` | 存在（:297/:195），brk_handler 内部分发器 | 未被尝试 |

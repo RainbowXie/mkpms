@@ -70,11 +70,25 @@ JS hook(ptr, cb, true)
 | 族 | 范围 | 说明 |
 |----|------|------|
 | 内核标准 | `0x41555856` / `0x53564d41` / `0x59616d61` | `PR_GET_AUXV` / `PR_SET_VMA` / `PR_SET_PTRACER`（linux/prctl.h） |
-| wxshadow | `0x57580001..08` | WX 前缀 |
+| wxshadow | `0x57580001..09` | WX 前缀 |
 | ghostmem | `0x47474d01..03` | GM 前缀 |
 
 - 三族**互不重叠**；各 prctl handler 按自身范围过滤，范围外直接 return（不设 skip_origin），不影响内核/其他模块处理。
 - 审计依据：`/usr/include/linux/prctl.h`（标准）逐项核对；新增 prctl 选项时须复查本表（Iteration 40 审计）。
+
+## 符号 fallback 链扩展规程（多内核版本兼容）
+
+wxshadow 的 hook 符号经 `RESOLVE_CHAIN(ptr, "name_a", "name_b", ...)` 探测——**链序即优先级、首命中胜出、无版本号硬编码、无 `if(version)` 分支**。与 ghostmem `kzalloc→__kmalloc→kmalloc_trace` 同一范式。
+
+新版本内核出现时：
+1. 在目标内核源树确认符号真名（`grep -rn "register.*break_hook" arch/arm64/`）。
+2. 若只是改名：在对应链的**正确优先级位置**加一行字符串——一般新名放旧名之前，不新增任何代码分支。
+3. 若 struct 布局也变了：复制 `wx_break_hook_419` 模式新增结构体，用 `RESOLVE_CHAIN_IDX` 返回的索引选布局（参考 `wx_break_layout_419`）。
+4. **禁止**用版本号比较选择名字或布局——feature detection 永远正确，version check 在未来内核上必然失效。
+
+host 验证：`kpms/wxshadow/tests/wxshadow_hook_api_test.c` 的"未来名插入链中"用例锁此规程。
+
+卸载安全：卸载 KPM 前先 `wxshadow_client -q`（`PR_WXSHADOW_QUIESCE`）走内核 unregister（内含 `synchronize_rcu`）；KP `unload_module` 持 `rcu_read_lock`，`synchronize_rcu` 不能在 exit 里跑。
 
 ## 关联
 

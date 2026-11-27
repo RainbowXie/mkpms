@@ -82,6 +82,13 @@
 
 ---
 
+## [1.1.0] - 4.19 kernel compat (wxshadow-419-compat)
+
+### Fixed
+- **4.19 加载失败**：`register_user_break_hook` 等 `user_` 前缀名是 5.10+ 改名，4.19 无此前缀 → 改为 `RESOLVE_CHAIN` 版本无关符号 fallback 链（链序即优先级，无版本号硬编码）；未来内核再改名只需链中加一行。
+- **4.19 break_hook 布局不同构**：4.19 `{node, esr_val, esr_mask, fn}` vs 5.10+ `{node, fn, imm, mask}`（fn 偏移 24 vs 16）→ 新增 `struct wx_break_hook_419`，由解析名索引选择。匹配语义同 uprobes `BRK64_ESR_MASK` 惯例（`esr_val=WXSHADOW_BRK_IMM, esr_mask=0xFFFF`）。
+- **卸载 NULL pc 崩溃**：内核 unregister 自带 `synchronize_rcu` 但 KP exit 持 `rcu_read_lock` → 新增 `PR_WXSHADOW_QUIESCE`（0x57580009）+ client `-q`：用户态在卸载前触发内核 unregister 摘除 hook，exit 走短路径。混族符号命中（break 新名+step 旧名）拒绝加载。
+
 ## [1.0.0] - Initial Release
 
 ### Features

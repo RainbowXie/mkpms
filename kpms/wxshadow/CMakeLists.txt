@@ -112,3 +112,7 @@ add_test(NAME wxshadow_bitmap_test COMMAND wxshadow_bitmap_test)
 # wx_unloading handler 短路（卸载竞态修复）
 add_executable(wxshadow_unloading_test tests/wxshadow_unloading_test.c)
 add_test(NAME wxshadow_unloading_test COMMAND wxshadow_unloading_test)
+
+# 多内核版本 hook API 兼容（符号 fallback 链 + 双布局 + quiesce）
+add_executable(wxshadow_hook_api_test tests/wxshadow_hook_api_test.c)
+add_test(NAME wxshadow_hook_api_test COMMAND wxshadow_hook_api_test)

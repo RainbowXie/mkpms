@@ -78,10 +78,16 @@ void (*kfunc_user_disable_single_step)(void *task);
 void *kfunc_brk_handler;
 void *kfunc_single_step_handler;
 
-/* register_user_*_hook API (fallback) */
-void (*kfunc_register_user_break_hook)(struct wx_break_hook *hook);
-void (*kfunc_register_user_step_hook)(struct wx_step_hook *hook);
-spinlock_t *kptr_debug_hook_lock;  /* kernel's debug_hook_lock for safe unregister */
+/* register/unregister API (void*: layout picked by resolved name) */
+void (*kfunc_register_user_break_hook)(void *hook);
+void (*kfunc_register_user_step_hook)(void *hook);
+spinlock_t *kptr_debug_hook_lock;  /* 5.10+ shared debug_hook_lock */
+spinlock_t *kptr_break_hook_lock;  /* 4.19 break list lock */
+spinlock_t *kptr_step_hook_lock;   /* 4.19 step list lock */
+void (*kfunc_unregister_user_break_hook)(void *hook);
+void (*kfunc_unregister_user_step_hook)(void *hook);
+int wx_break_layout_419;           /* 1 = 4.19 break_hook layout resolved */
+int wx_hooks_quiesced;             /* 1 = hooks removed via kernel unregister */
 
 /* Locking - NOT USED (lockless operation) */
 
@@ -160,6 +166,22 @@ static struct wx_break_hook wxshadow_break_hook = {
     .fn = wxshadow_brk_hook_fn,
     .imm = WXSHADOW_BRK_IMM,
     .mask = 0,
+};
+
+/*
+ * 4.19 twin of wxshadow_break_hook — registered only when the 4.19
+ * register_break_hook symbol resolved (wx_break_layout_419).
+ *
+ * 4.19 call_break_hook() picks the LAST list entry whose
+ * (esr & esr_mask) == esr_val, and it only runs for BRK64 exceptions,
+ * so the imm field alone distinguishes our breakpoint.  Matches
+ * uprobes' BRK64_ESR_MASK=0xFFFF convention; a broader mask is
+ * unnecessary and a mask of 0 would shadow other registered hooks.
+ */
+static struct wx_break_hook_419 wxshadow_break_hook_419 = {
+    .esr_val  = WXSHADOW_BRK_IMM,
+    .esr_mask = 0xFFFF,
+    .fn = wxshadow_brk_hook_fn,
 };
 
 static struct wx_step_hook wxshadow_step_hook = {
@@ -1335,17 +1357,73 @@ static int wxshadow_step_hook_fn(struct pt_regs *regs, unsigned int esr)
  */
 static void wx_unregister_brk_step_hooks(void)
 {
+    struct list_head *brk_node = wx_break_layout_419
+        ? &wxshadow_break_hook_419.node
+        : &wxshadow_break_hook.node;
+
+    if (wx_hooks_quiesced)
+        return;  /* kernel unregister already removed them */
+
+    /* Lock whichever lock(s) this kernel actually has: 5.10+ uses one
+     * shared debug_hook_lock; 4.19 uses separate per-list locks. */
     if (kptr_debug_hook_lock) {
         spin_lock(kptr_debug_hook_lock);
     } else {
-        pr_warn("wxshadow: debug_hook_lock not found, unsafe unregister\n");
+        if (kptr_break_hook_lock)
+            spin_lock(kptr_break_hook_lock);
+        else
+            pr_warn("wxshadow: no break hook lock found, unsafe unregister\n");
+        if (kptr_step_hook_lock)
+            spin_lock(kptr_step_hook_lock);
+        else
+            pr_warn("wxshadow: no step hook lock found, unsafe unregister\n");
     }
     list_del_rcu(&wxshadow_step_hook.node);
-    list_del_rcu(&wxshadow_break_hook.node);
-    if (kptr_debug_hook_lock)
+    list_del_rcu(brk_node);
+    if (kptr_debug_hook_lock) {
         spin_unlock(kptr_debug_hook_lock);
+    } else {
+        if (kptr_step_hook_lock)
+            spin_unlock(kptr_step_hook_lock);
+        if (kptr_break_hook_lock)
+            spin_unlock(kptr_break_hook_lock);
+    }
     INIT_LIST_HEAD(&wxshadow_step_hook.node);
-    INIT_LIST_HEAD(&wxshadow_break_hook.node);
+    INIT_LIST_HEAD(brk_node);
+}
+
+/*
+ * wx_quiesce_hooks — remove hooks via the kernel's own unregister API.
+ *
+ * The kernel unregister functions take the proper list locks AND call
+ * synchronize_rcu() after unlinking, so stale readers drain before the
+ * hook memory can be freed.  synchronize_rcu() cannot run inside
+ * wxshadow_exit() — KP's unload_module() holds rcu_read_lock() across
+ * the call — which is why this is exposed as a userspace prctl that the
+ * client should invoke BEFORE unloading the module.
+ */
+int wx_quiesce_hooks(void)
+{
+    if (wx_hooks_quiesced)
+        return 0;
+
+    if (hook_method != WX_HOOK_METHOD_REGISTER)
+        return -22;  /* direct hook method: nothing registered */
+
+    if (!kfunc_unregister_user_step_hook || !kfunc_unregister_user_break_hook) {
+        pr_err("wxshadow: kernel unregister symbols missing\n");
+        return -38;  /* ENOSYS */
+    }
+
+    kfunc_unregister_user_step_hook(&wxshadow_step_hook);
+    if (wx_break_layout_419)
+        kfunc_unregister_user_break_hook(&wxshadow_break_hook_419);
+    else
+        kfunc_unregister_user_break_hook(&wxshadow_break_hook);
+
+    wx_hooks_quiesced = 1;
+    pr_info("wxshadow: hooks quiesced via kernel unregister\n");
+    return 0;
 }
 
 /* ========== Module init/exit ========== */
@@ -1403,12 +1481,19 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
         /* Method 1: register_user_*_hook API (testing priority) */
         pr_info("wxshadow: using register_user_*_hook API (testing priority)\n");
 
-        /* Initialize list_head nodes */
+        /* Initialize list_head nodes (both layouts prepped; one is used) */
         INIT_LIST_HEAD(&wxshadow_break_hook.node);
+        INIT_LIST_HEAD(&wxshadow_break_hook_419.node);
         INIT_LIST_HEAD(&wxshadow_step_hook.node);
 
-        pr_info("wxshadow: registering break hook (imm=0x%x)...\n", wxshadow_break_hook.imm);
-        kfunc_register_user_break_hook(&wxshadow_break_hook);
+        if (wx_break_layout_419) {
+            pr_info("wxshadow: registering 4.19 break hook (mask=0, always-match)\n");
+            kfunc_register_user_break_hook(&wxshadow_break_hook_419);
+        } else {
+            pr_info("wxshadow: registering break hook (imm=0x%x)...\n",
+                    wxshadow_break_hook.imm);
+            kfunc_register_user_break_hook(&wxshadow_break_hook);
+        }
         pr_info("wxshadow: registered break hook\n");
 
         pr_info("wxshadow: registering step hook...\n");

@@ -1230,7 +1230,7 @@ void prctl_before(hook_fargs4_t *args, void *udata)
     pid_t pid;
 
     /* Only track wxshadow prctl calls for in-flight counting */
-    if (option < PR_WXSHADOW_SET_BP || option > PR_WXSHADOW_RELEASE)
+    if (option < PR_WXSHADOW_SET_BP || option > PR_WXSHADOW_QUIESCE)
         return;
 
     WX_HANDLER_ENTER();
@@ -1314,6 +1314,13 @@ void prctl_before(hook_fargs4_t *args, void *udata)
         }
         kfunc_mmput(mm);
         args->ret = ret;
+        args->skip_origin = 1;
+        break;
+
+    case PR_WXSHADOW_QUIESCE:
+        /* Userspace pre-unload: kernel unregister drains RCU readers
+         * here; module exit afterwards has nothing left to unlink. */
+        args->ret = wx_quiesce_hooks();
         args->skip_origin = 1;
         break;
 

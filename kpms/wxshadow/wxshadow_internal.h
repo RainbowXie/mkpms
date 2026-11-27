@@ -149,9 +149,22 @@ extern void *kfunc_brk_handler;
 extern void *kfunc_single_step_handler;
 
 /* register_user_*_hook API (fallback) */
-extern void (*kfunc_register_user_break_hook)(struct wx_break_hook *hook);
-extern void (*kfunc_register_user_step_hook)(struct wx_step_hook *hook);
+/*
+ * Register/unregister take void*: 4.19 kernels use struct break_hook
+ * (esr fields before fn) while 5.10+ use struct user_break_hook (fn
+ * before imm/mask).  The resolved symbol name determines which layout
+ * the kernel expects; wx_break_layout_419 selects our instance.
+ */
+extern void (*kfunc_register_user_break_hook)(void *hook);
+extern void (*kfunc_register_user_step_hook)(void *hook);
+extern void (*kfunc_unregister_user_break_hook)(void *hook);
+extern void (*kfunc_unregister_user_step_hook)(void *hook);
+extern int wx_break_layout_419;
 extern spinlock_t *kptr_debug_hook_lock;
+extern spinlock_t *kptr_break_hook_lock;
+extern spinlock_t *kptr_step_hook_lock;
+extern int wx_hooks_quiesced;
+int wx_quiesce_hooks(void);
 
 /* Locking - NOT USED (lockless operation) */
 

@@ -23,6 +23,7 @@
 #define PR_WXSHADOW_GET_TLB_MODE 0x57580005 /* WX + 5: Get TLB flush mode */
 #define PR_WXSHADOW_PATCH       0x57580006  /* WX + 6: Patch shadow page via kernel VA */
 #define PR_WXSHADOW_RELEASE     0x57580008  /* WX + 8: Release shadow */
+#define PR_WXSHADOW_QUIESCE     0x57580009  /* WX + 9: Safe pre-unload hook removal */
 
 /* TLB flush modes */
 enum wxshadow_tlb_mode {
@@ -155,14 +156,30 @@ enum wx_hook_method {
 };
 
 /*
- * struct break_hook - for register_user_break_hook API
- * Must match kernel's struct break_hook layout (arch/arm64/include/asm/debug-monitors.h)
+ * struct wx_break_hook - 5.10+ register_user_break_hook API layout.
+ * Field order is load-bearing: fn sits between node and imm/mask.
  */
 struct wx_break_hook {
     struct list_head node;
     int (*fn)(struct pt_regs *regs, unsigned int esr);
     u16 imm;
     u16 mask;
+};
+
+/*
+ * struct wx_break_hook_419 - 4.19 register_break_hook layout.
+ * Same fields but esr_val/esr_mask come BEFORE fn as u32s, so the two
+ * layouts are NOT interchangeable — the kernel copies our node pointer
+ * into its own list, but reads fn/esr fields by offset, so the correct
+ * layout must be selected by which register symbol resolved.
+ * mask == 0 makes the kernel's (esr & mask) == esr_val check always pass;
+ * the handler filters by imm itself (same trick as the 5.10+ layout).
+ */
+struct wx_break_hook_419 {
+    struct list_head node;
+    u32 esr_val;
+    u32 esr_mask;
+    int (*fn)(struct pt_regs *regs, unsigned int esr);
 };
 
 /*
