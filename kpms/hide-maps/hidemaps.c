@@ -73,12 +73,17 @@ static long hello_init(const char *args, const char *event, void *__user reserve
     vfree = (void *)kallsyms_lookup_name("vfree");
     pr_info("vmalloc: %p, vfree: %p\n", vmalloc, vfree);
 
+    /*
+     * show_map_vma 在 mainline 一直为 static（4.19 task_mmu.c:349）——
+     * kallsyms 查不到时 hook 不挂上，hide 功能静默失效；升级 pr_warn
+     * 明示"未生效"而非仅 info 级 fail，避免误判为"已隐藏"。
+     */
     show_map_vma = (void *)kallsyms_lookup_name("show_map_vma");
     if (show_map_vma) {
         hook_wrap2(show_map_vma, show_map_vma_before, show_map_vma_after, NULL);
         pr_info("test_hide show_map_vma sucess %p", show_map_vma);
     } else {
-        pr_info("test_hide show_map_vma fail");
+        pr_warn("test_hide: show_map_vma unresolved (static in mainline) — hide NOT active\n");
     }
     return 0;
 }
