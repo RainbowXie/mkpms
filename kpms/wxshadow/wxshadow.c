@@ -1422,9 +1422,15 @@ static void wx_unregister_brk_step_hooks(int may_wait_rcu)
         return;
     }
 
-    pr_err("wxshadow: UNLOADING WITHOUT PRIOR QUIESCE — manual\n"
-           "wxshadow: list_del_rcu leaves residual RCU window.\n"
-           "wxshadow: use wxshadow_client -q before unload.\n");
+    /* 此处双触发源：真实卸载未 quiesce（操作者漏 -q）或 init-fail 兜底
+     * （内核 unregister 符号缺失/未注册）——文案区分以保日志可诊断性。 */
+    if (may_wait_rcu)
+        pr_err("wxshadow: init-fail manual unlink — unregister symbols\n"
+               "wxshadow: unavailable or hooks not fully registered.\n");
+    else
+        pr_err("wxshadow: UNLOADING WITHOUT PRIOR QUIESCE — manual\n"
+               "wxshadow: list_del_rcu leaves residual RCU window.\n"
+               "wxshadow: use wxshadow_client -q before unload.\n");
 
     /* Lock whichever lock(s) this kernel actually has: 5.10+ uses one
      * shared debug_hook_lock; 4.19 uses separate per-list locks. */
