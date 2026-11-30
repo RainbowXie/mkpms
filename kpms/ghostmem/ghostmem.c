@@ -414,8 +414,13 @@ void prctl_before_gh(hook_fargs4_t *args, void *udata)
          * 1. 经当前进程 PTE 把用户 buf 读入/写回内核临时缓冲
          * 2. 经目标 mm 的 PTE 读/写幽灵页
          * 3. 限 GHOSTMEM_MAX_PAGES 页 */
+        /* 参数布局：arg2=pid arg3=va arg4=buf arg5=len。
+         * arg5 经 syscall_argn(args, 4) 直达 regs->regs[4]——索引上限由
+         * syscall 参数数决定，与 hook_fargs4_t 的类型容量无关；此前误用
+         * arg4 作 len 导致 tlen 恒为 buf 指针值而 100% EINVAL。
+         */
         void *kbuf;
-        unsigned long tlen = arg4;
+        unsigned long tlen = syscall_argn(args, 4);
         int is_read = (option == PR_GHOSTMEM_READ);
 
         if (tlen == 0 || tlen > GHOSTMEM_MAX_PAGES * GHOSTMEM_PAGE_SIZE) {
