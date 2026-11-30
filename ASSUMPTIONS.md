@@ -34,3 +34,20 @@
 - **trace-decoder 独立于 workspace**（Iteration 61）：从根 workspace members 移除，避免根 `.cargo/config.toml` 的 `[build] target = aarch64-linux-android` 强制 NDK linker。
 - **prctl 常量四副本**（内核头/client/ghostlinker/rustFrida）：ABI 测试自动锁定（ghostmem_abi_test 17 断言 + wxshadow_abi_test 8 断言）。
 - **可复现性已验证**（Iteration 92）：`git archive` 全新检出后一键测试全绿（mkpms 19 套件 + rustFrida host-tests 10）——不依赖本地陈旧构建产物。
+
+## ghostmem 偶发 map pages ENOMEM（pmd is SECT）— 2026-11-30 真机调查
+
+现象：PHJ110/4.19.191 上 `ghostmem_client -a` 偶发 `-ENOMEM`，dmesg `pmd is SECT va=0x100000000 pmd_val=0xffffffd2fdcd2048`——但 `pmd_val` 是**内核 VA**（非 SECT 描述符，低 2 位 00 而非 01），说明读到的 pmd 槽内容根本非法。
+
+已排除（200+ alloc/free + 4 并发 worker 零复现）：
+- gh_page_level 检测正确（VA39/4K/3 级）
+- gh_find_hole 恒定返回 0x100000000
+- reclaim_tables 正确清零父槽（*pmd=0/*pgd=0）
+- exit 完整 free_blocks_for_mm + reclaim，无泄漏残留（INFO blocks=0）
+- physvirt_offset 不存在属正常（4.19 用 memstart 模式，转换 roundtrip 正确——首次 alloc 成功即证）
+
+根因候选（未证实，低复现难抓）：
+- 失败中途的块若 free 不完整 → pgd/pmd 槽留指针指向已回收页 → 该页被内核重用后槽读成任意 KVA（与观察吻合）。但残留已查无。
+- 表页 alloc/free 与硬件页表 walker 并发——理论上 ARM walker 一致性由内核保证，不应。
+
+处置：pgtable.c 所有 get_or_create_pte 失败分支已加 `pr_err` 插桩（pgd/mm/pgd_val/pmd/pmd_val 全打）。下复现即拿全态判决。独立 change 跟进，不阻塞主链路。
