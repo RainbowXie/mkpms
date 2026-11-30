@@ -95,6 +95,10 @@ static void stub_free_pages(unsigned long addr, unsigned int order)
 #define kvar_physvirt_offset NULL
 #define page_offset_base 0
 #define kfunc_exit_mmap NULL
+/* pgtable.c 诊断插桩在 harness 中降级为空操作（诊断价值属于内核态） */
+#define pr_err(...) do {} while (0)
+#define pr_warn(...) do {} while (0)
+#define pr_info(...) do {} while (0)
 static void *g_current_mm = NULL;
 static void *stub_gtm(void *t) { (void)t; return g_current_mm; }
 static void stub_mmput(void *m) { (void)m; }

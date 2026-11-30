@@ -33,8 +33,8 @@
  * 直接走 syscall；仅作 prctl 不可用时的降级路径（幽灵内存无 VMA 时
  * 该路径必然 EFAULT，属预期诊断信号）。
  */
-#if defined(__ANDROID__) && defined(__aarch64__)
 #include <sys/syscall.h>
+#if defined(__ANDROID__) && defined(__aarch64__)
 static ssize_t process_vm_readv(pid_t pid, const struct iovec *local_iov,
                                 unsigned long liovcnt,
                                 const struct iovec *remote_iov,
