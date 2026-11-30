@@ -58,9 +58,15 @@ ArtMethod entrypoint 版本无关扫描 + 幽灵内存跳板 + 原子还原（�
 - 注释遵循"写为什么"原则（code-comment-decision）。
 - `kernel/` 框架目录只读参考，不得修改。
 
-## 5. 风险与限制
+## 5. 真机验证记录（PHJ110，内核 4.19.191，2026-11-30）
 
-- **无自动化验证**：环境缺 `aarch64-linux-gnu-gcc`、`.kp` submodule 未初始化，本批次按 spec Testing Plan 做静态/语法级人工检查。
+- **wxshadow 4.19 兼容**（openspec `2026-11-30-wxshadow-419-compat`）：符号 fallback 链命中 `register_break_hook`/`register_step_hook`，`esr imm-match 0x7` 精确过滤；BRK 流验证 `r=162→7→162`（x0 寄存器修改生效、`esr=f2000007`）；`-q` quiesce + `kpm unload` rc=0、卸载后 90s 零新命中、无 RCU NULL-pc。
+- **ghostmem WRITE/READ 参数修复**（openspec `2026-11-30-fix-ghostmem-write-read-length-arg`）：`arg4/arg5` 修正后 `0x100000000` 幽灵页 WRITE/READ 16 字节往返一致；`len=0`/超长 `-EINVAL`、未分配 `-EFAULT`；`int prctl` 32 位截断由 client `syscall(SYS_prctl)` 修复。
+- **遗留**：ghostmem 偶发 `pmd is SECT` ENOMEM（200+ 并发压测零复现，插桩就位待再现，见 `ASSUMPTIONS.md`）。
+
+## 6. 风险与限制
+
+- **自动化验证有限**：host 侧 36 ctest 套件 + 内核语法检查 + rustFrida 18 测试全绿；`.kp` submodule 未初始化时 KPM 真机装载需 NDK 交叉构建（已验证 NDK r30 `aarch64-linux-android21-clang` 可产出 `.kpm`）。
 - 幽灵内存是 VMA-less 映射：`access_ok`/`copy_to_user` 可用（页存在），但依赖该地址无 VMA 冲突 —— 分配需在 VMA 空洞中选取地址。
 - `pagemap`/GUP 仍可见 PFN（视频框架同类局限）；`follow_page_pte` 级隐藏属于 Phase 2+。
 - 自定义 Linker v1 仅覆盖无 TLS 依赖的 payload（如 stub/补丁代码）。
