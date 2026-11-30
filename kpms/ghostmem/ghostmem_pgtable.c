@@ -106,34 +106,52 @@ static u64 *ghostmem_get_or_create_pte(void *mm, unsigned long addr)
 
     pgd = (u64 *)gh_mm_pgd(mm) + gh_pgd_index(addr);
     if (!gh_safe_read_u64((unsigned long)pgd, &pgd_val) || !pgd_val) {
-        if (!ghostmem_alloc_table(pgd))
+        if (!ghostmem_alloc_table(pgd)) {
+            pr_err("ghostmem: pgd table alloc fail va=0x%lx pgd_val=0x%llx\n",
+                   addr, pgd_val);
             return NULL;
+        }
         pgd_val = *pgd;
     }
-    if ((pgd_val & 0x3UL) != GH_PXD_TYPE_TABLE)
+    if ((pgd_val & 0x3UL) != GH_PXD_TYPE_TABLE) {
+        pr_err("ghostmem: pgd not table va=0x%lx pgd_val=0x%llx\n",
+               addr, pgd_val);
         return NULL;
+    }
 
     if (gh_page_level == 4) {
         pud = (u64 *)gh_pxd_page_vaddr(pgd_val) + gh_pud_index(addr);
         if (!gh_safe_read_u64((unsigned long)pud, &pud_val) || !pud_val) {
-            if (!ghostmem_alloc_table(pud))
+            if (!ghostmem_alloc_table(pud)) {
+                pr_err("ghostmem: pud table alloc fail va=0x%lx\n", addr);
                 return NULL;
+            }
             pud_val = *pud;
         }
-        if ((pud_val & 0x3UL) != GH_PXD_TYPE_TABLE)
+        if ((pud_val & 0x3UL) != GH_PXD_TYPE_TABLE) {
+            pr_err("ghostmem: pud not table va=0x%lx pud_val=0x%llx\n",
+                   addr, pud_val);
             return NULL;
+        }
         pmd = (u64 *)gh_pxd_page_vaddr(pud_val) + gh_pmd_index(addr);
     } else {
         pmd = (u64 *)gh_pxd_page_vaddr(pgd_val) + gh_pmd_index(addr);
     }
 
     if (!gh_safe_read_u64((unsigned long)pmd, &pmd_val) || !pmd_val) {
-        if (!ghostmem_alloc_table(pmd))
+        if (!ghostmem_alloc_table(pmd)) {
+            pr_err("ghostmem: pmd table alloc fail va=0x%lx\n", addr);
             return NULL;
+        }
         pmd_val = *pmd;
     }
-    if ((pmd_val & 0x3UL) != GH_PXD_TYPE_TABLE)
+    if ((pmd_val & 0x3UL) != GH_PXD_TYPE_TABLE) {
+        /* 命中 2MB SECTION 块描述符——幽灵页无法与其共存；
+         * 或 pmd 指针本身读歪（pgd/pud 值已异常）。 */
+        pr_err("ghostmem: pmd is SECT va=0x%lx mm=%px pgd=%px pgd_val=0x%llx pmd=%px pmd_val=0x%llx\n",
+               addr, mm, pgd, pgd_val, pmd, pmd_val);
         return NULL;
+    }
 
     return (u64 *)gh_pxd_page_vaddr(pmd_val) + gh_pte_index(addr);
 }

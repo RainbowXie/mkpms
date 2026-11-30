@@ -535,7 +535,8 @@ static void ghostmem_wait_drain(void)
 {
     int iters = 0;
     while (atomic_read(&gh_in_flight) > 0) {
-        cpu_relax();
+        /* cpu_relax() 无内核头可用；yield hint + compiler barrier 等效 */
+        asm volatile("yield" ::: "memory");
         if (++iters > 10000000) {
             pr_warn("ghostmem: drain timeout (in_flight=%d)\n",
                     atomic_read(&gh_in_flight));

@@ -28,6 +28,37 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+/*
+ * bionic（NDK aarch64-linux-android21）不导出 process_vm_* 符号与声明——
+ * 直接走 syscall；仅作 prctl 不可用时的降级路径（幽灵内存无 VMA 时
+ * 该路径必然 EFAULT，属预期诊断信号）。
+ */
+#if defined(__ANDROID__) && defined(__aarch64__)
+#include <sys/syscall.h>
+static ssize_t process_vm_readv(pid_t pid, const struct iovec *local_iov,
+                                unsigned long liovcnt,
+                                const struct iovec *remote_iov,
+                                unsigned long riovcnt, unsigned long flags)
+{
+    return syscall(270, pid, local_iov, liovcnt, remote_iov, riovcnt, flags);
+}
+static ssize_t process_vm_writev(pid_t pid, const struct iovec *local_iov,
+                                 unsigned long liovcnt,
+                                 const struct iovec *remote_iov,
+                                 unsigned long riovcnt, unsigned long flags)
+{
+    return syscall(271, pid, local_iov, liovcnt, remote_iov, riovcnt, flags);
+}
+#endif
+
+/*
+ * bionic prctl() 声明返回 int——幽灵 VA 基址 ≥4GB（0x100000000+），
+ * ALLOC 返回值经 int 截断恒为 0（真机实证）。统一走 syscall()
+ * 保留 64 位返回值。
+ */
+#define gh_prctl(opt, a1, a2, a3, a4) \
+    syscall(SYS_prctl, (long)(opt), (long)(a1), (long)(a2), (long)(a3), (long)(a4))
+
 /* 与内核 ghostmem.h 保持一致 */
 #define PR_GHOSTMEM_ALLOC  0x47474d01
 #define PR_GHOSTMEM_FREE   0x47474d02
@@ -153,7 +184,7 @@ int main(int argc, char *argv[])
 
     switch (op) {
     case 'a': {
-        long ret = prctl(PR_GHOSTMEM_ALLOC, pid, nr_pages, prot, 0);
+        long ret = gh_prctl(PR_GHOSTMEM_ALLOC, pid, nr_pages, prot, 0);
         if (ret < 0) {
             fprintf(stderr, "ALLOC failed: %s (errno=%d)\n", strerror(errno), errno);
             return 1;
@@ -162,7 +193,7 @@ int main(int argc, char *argv[])
         break;
     }
     case 'f': {
-        long ret = prctl(PR_GHOSTMEM_FREE, pid, va, 0, 0);
+        long ret = gh_prctl(PR_GHOSTMEM_FREE, pid, va, 0, 0);
         if (ret < 0) {
             fprintf(stderr, "FREE failed: %s (errno=%d)\n", strerror(errno), errno);
             return 1;
@@ -197,7 +228,7 @@ int main(int argc, char *argv[])
         } else {
             /* 跨进程：优先内核 prctl（PTE 读写，无 ptrace 依赖）；
              * 模块未加载时回退 process_vm_writev。 */
-            long kr = prctl(PR_GHOSTMEM_WRITE, pid, va, (unsigned long)buf, (unsigned long)n);
+            long kr = gh_prctl(PR_GHOSTMEM_WRITE, pid, va, (unsigned long)buf, (unsigned long)n);
             if (kr < 0) {
                 struct iovec local = { buf, (size_t)n };
                 struct iovec remote = { (void *)va, (size_t)n };
@@ -229,7 +260,7 @@ int main(int argc, char *argv[])
         } else {
             /* 跨进程：优先内核 prctl（PTE 读写），回退 process_vm_readv */
             unsigned char *rbuf = malloc(len ? len : 1);
-            long kr = prctl(PR_GHOSTMEM_READ, pid, va, (unsigned long)rbuf, (unsigned long)len);
+            long kr = gh_prctl(PR_GHOSTMEM_READ, pid, va, (unsigned long)rbuf, (unsigned long)len);
             if (kr < 0) {
                 struct iovec local = { rbuf, len };
                 struct iovec remote = { (void *)va, len };
@@ -254,7 +285,7 @@ int main(int argc, char *argv[])
     case 'i': {
         struct ghostmem_stats st;
         /* 统计 pid 目标进程的幽灵块（缓冲在 client 自身，PTE 拷贝） */
-        if (prctl(PR_GHOSTMEM_INFO, pid, (unsigned long)&st, sizeof(st), 0) < 0) {
+        if (gh_prctl(PR_GHOSTMEM_INFO, pid, (unsigned long)&st, sizeof(st), 0) < 0) {
             fprintf(stderr, "INFO failed: %s (errno=%d)\n", strerror(errno), errno);
             return 1;
         }
@@ -275,7 +306,7 @@ int main(int argc, char *argv[])
     }
     case 'n': {
         /* 分配 + 自校验：验证幽灵块整区间在 maps 中不可见 */
-        long ret = prctl(PR_GHOSTMEM_ALLOC, pid, nr_pages, 0, 0);
+        long ret = gh_prctl(PR_GHOSTMEM_ALLOC, pid, nr_pages, 0, 0);
         if (ret < 0) {
             fprintf(stderr, "ALLOC failed: %s (errno=%d)\n", strerror(errno), errno);
             return 1;
@@ -288,7 +319,7 @@ int main(int argc, char *argv[])
             if (ov)
                 bad = 1;
             /* 校验完释放 */
-            prctl(PR_GHOSTMEM_FREE, pid, ret, 0, 0);
+            gh_prctl(PR_GHOSTMEM_FREE, pid, ret, 0, 0);
         }
         break;
     }
