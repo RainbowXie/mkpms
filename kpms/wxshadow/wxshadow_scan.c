@@ -61,6 +61,33 @@ static unsigned long lookup_name_safe(const char *name)
         kfunc_##name = (typeof(kfunc_##name))lookup_name_safe(#name); \
     } while (0)
 
+/*
+ * RESOLVE_CHAIN — version-agnostic symbol fallback.
+ *
+ * Kernel symbol names get renamed between versions (e.g. the debug hook
+ * API gained a "user_" prefix in 5.10).  Version checks are fragile and
+ * never correct for future renames, so we probe a priority chain of
+ * known names instead: first hit wins, and adding compat for a new
+ * kernel rename is a one-line chain entry.
+ *
+ * RESOLVE_CHAIN_IDX additionally records which chain index resolved so
+ * callers can pick matching struct layouts / lock sets.
+ */
+#define RESOLVE_CHAIN_IDX(dest, idxvar, ...) do { \
+    static const char *const _names[] = { __VA_ARGS__ }; \
+    dest = 0; \
+    idxvar = -1; \
+    for (unsigned int _i = 0; _i < sizeof(_names)/sizeof(_names[0]); _i++) { \
+        dest = (void *)lookup_name_safe(_names[_i]); \
+        if (dest) { idxvar = (int)_i; break; } \
+    } \
+} while (0)
+
+#define RESOLVE_CHAIN(dest, ...) do { \
+    int _skip_idx; \
+    RESOLVE_CHAIN_IDX(dest, _skip_idx, __VA_ARGS__); \
+} while (0)
+
 /* ========== Symbol resolution ========== */
 
 int resolve_symbols(void)
@@ -286,18 +313,50 @@ int resolve_symbols(void)
     pr_info("wxshadow: brk_handler = %px\n", kfunc_brk_handler);
     pr_info("wxshadow: single_step_handler = %px\n", kfunc_single_step_handler);
 
-    /* Register API symbols */
-    kfunc_register_user_break_hook = (typeof(kfunc_register_user_break_hook))
-        lookup_name_safe("register_user_break_hook");
-    kfunc_register_user_step_hook = (typeof(kfunc_register_user_step_hook))
-        lookup_name_safe("register_user_step_hook");
+    /*
+     * Register API symbols — name fallback chains, newest spelling first.
+     * Index 0 (5.10+ "user_" names) implies the wx_break_hook layout;
+     * index 1 (4.19 names) implies wx_break_hook_419.
+     */
+    {
+        int _break_idx = -1;
 
-    pr_info("wxshadow: register_user_break_hook = %px\n", kfunc_register_user_break_hook);
-    pr_info("wxshadow: register_user_step_hook = %px\n", kfunc_register_user_step_hook);
+        RESOLVE_CHAIN_IDX(kfunc_register_user_break_hook, _break_idx,
+                          "register_user_break_hook", "register_break_hook");
+        RESOLVE_CHAIN(kfunc_register_user_step_hook,
+                      "register_user_step_hook", "register_step_hook");
 
-    /* debug_hook_lock for safe manual unregister */
+        /* Layout derives from the break register symbol's OWN chain
+         * position only — the kernel reads break_hook fields by the layout
+         * the registered symbol was compiled for, independent of what the
+         * step chain resolved. Chain position 0 is the modern layout;
+         * position 1 the 4.19 layout. Half-renamed kernels (break renamed,
+         * step not) are handled correctly by this, never refused. */
+        wx_break_layout_419 = (_break_idx == 1);
+
+        RESOLVE_CHAIN(kfunc_unregister_user_break_hook,
+                      "unregister_user_break_hook", "unregister_break_hook");
+        RESOLVE_CHAIN(kfunc_unregister_user_step_hook,
+                      "unregister_user_step_hook", "unregister_step_hook");
+    }
+
+    pr_info("wxshadow: register_break_hook = %px (419_layout=%d)\n",
+            kfunc_register_user_break_hook, wx_break_layout_419);
+    pr_info("wxshadow: register_step_hook = %px\n", kfunc_register_user_step_hook);
+    pr_info("wxshadow: unregister hooks = %px / %px\n",
+            kfunc_unregister_user_break_hook,
+            kfunc_unregister_user_step_hook);
+
+    /*
+     * Lock(s) protecting the kernel's debug hook lists. 5.10+ has one
+     * shared debug_hook_lock; 4.19 uses separate break_hook_lock and
+     * step_hook_lock. Resolve every name — only the ones present are used.
+     */
     kptr_debug_hook_lock = (spinlock_t *)lookup_name_safe("debug_hook_lock");
-    pr_info("wxshadow: debug_hook_lock = %px\n", kptr_debug_hook_lock);
+    kptr_break_hook_lock = (spinlock_t *)lookup_name_safe("break_hook_lock");
+    kptr_step_hook_lock  = (spinlock_t *)lookup_name_safe("step_hook_lock");
+    pr_info("wxshadow: hook locks dbg=%px brk=%px stp=%px\n",
+            kptr_debug_hook_lock, kptr_break_hook_lock, kptr_step_hook_lock);
 
     /* Check if at least one method is available */
     if (!(kfunc_brk_handler && kfunc_single_step_handler) &&

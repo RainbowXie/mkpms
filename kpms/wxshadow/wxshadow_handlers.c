@@ -1028,6 +1028,10 @@ void brk_handler_before(hook_fargs3_t *args, void *udata)
     u16 imm;
     int ret;
 
+    /* 卸载中：不处理任何 BRK，走内核原路径（阴影页状态可能已释放） */
+    if (atomic_read(&wx_unloading))
+        return;
+
     imm = ESR_ELx_ISS_LOCAL(esr) & BRK_COMMENT_MASK;
 
     if (imm != WXSHADOW_BRK_IMM)
@@ -1051,6 +1055,9 @@ void single_step_handler_before(hook_fargs3_t *args, void *udata)
     unsigned int esr = (unsigned int)args->arg1;
     struct pt_regs *regs = (struct pt_regs *)args->arg2;
     int ret;
+
+    if (atomic_read(&wx_unloading))
+        return;
 
     if (!user_mode(regs))
         return;
